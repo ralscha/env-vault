@@ -138,6 +138,8 @@ func run(args []string) error {
 		return runInit(args[1:])
 	case commandUnlock:
 		return runUnlock(args[1:])
+	case "compare":
+		return runCompare(args[1:])
 	case commandShow:
 		return runShow(args[1:])
 	case commandCreate:
@@ -218,6 +220,7 @@ Commands:
 	  Inspect or clear the local unlock helper.
 	edit [shared flags] [--editor PATH] NAME
 	  Edit direct key/value pairs in your editor.
+	compare [shared flags] LEFT RIGHT    compare resolved variable names
 	list [shared flags] [--json] [NAME[,NAME...]]
 	  List entities or keys for a resolved selection.
 	show [shared flags] [--resolved] [--json] [app|group] NAME[,NAME...]
@@ -295,6 +298,8 @@ func canonicalCommand(name string) (string, bool) {
 		return commandLink, true
 	case commandList, "ls":
 		return commandList, true
+	case "compare":
+		return "compare", true
 	case commandShow, "inspect":
 		return commandShow, true
 	case commandCreate:
@@ -371,6 +376,7 @@ func completionCommands() []string {
 		"ls",
 		"show",
 		"inspect",
+		"compare",
 		"create",
 		"set",
 		"link",
@@ -413,6 +419,7 @@ func completionFlags() map[string][]string {
 		"edit":       append(append([]string{}, unlockFlags...), "--editor"),
 		"show":       showFlags,
 		"inspect":    showFlags,
+		"compare":    unlockFlags,
 		"create":     unlockFlags,
 		"set":        setFlags,
 		"link":       unlockFlags,
@@ -632,6 +639,50 @@ func runInfo(args []string) error {
 		return err
 	}
 	return nil
+}
+
+func runCompare(args []string) error {
+	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
+	dir := fs.String("dir", defaultVaultDir(), "vault directory")
+	unlock := addUnlockFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := unlock.Validate(); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return fmt.Errorf("usage: env-vault compare [flags] LEFT RIGHT")
+	}
+	return withOpenedStore(*dir, *unlock, newUnlockAuditEvent("compare", strings.Join(fs.Args(), ",")), func(opened *vault.Opened) error {
+		left, err := opened.ResolveSelection(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		defer opened.WipeProfile(left)
+		right, err := opened.ResolveSelection(fs.Arg(1))
+		if err != nil {
+			return err
+		}
+		defer opened.WipeProfile(right)
+		for _, k := range left.Keys() {
+			label := "left only"
+			if _, ok := right[k]; ok {
+				label = "both"
+			}
+			if _, err := fmt.Fprintf(os.Stdout, "%s\t%s\n", label, k); err != nil {
+				return err
+			}
+		}
+		for _, k := range right.Keys() {
+			if _, ok := left[k]; !ok {
+				if _, err := fmt.Fprintf(os.Stdout, "right only\t%s\n", k); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func runList(args []string) error {

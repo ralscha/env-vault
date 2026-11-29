@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/atotto/clipboard"
 	"strconv"
 	"strings"
 	"time"
@@ -18,13 +19,14 @@ type formKind string
 const (
 	keyEscape = "esc"
 
-	formCreate formKind = "create"
-	formRename formKind = "rename"
-	formCopy   formKind = "copy"
-	formSetKey formKind = "set-key"
-	formUnset  formKind = "unset-key"
-	formLink   formKind = "link"
-	formUnlink formKind = "unlink"
+	formCreate   formKind = "create"
+	formRename   formKind = "rename"
+	formCopy     formKind = "copy"
+	formSetKey   formKind = "set-key"
+	formUnset    formKind = "unset-key"
+	formCopyName formKind = "copy-name"
+	formLink     formKind = "link"
+	formUnlink   formKind = "unlink"
 )
 
 type formField struct {
@@ -257,6 +259,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirming = true
 			}
 			return m, nil
+		case "c":
+			var keys []string
+			values := m.details.Direct
+			if m.details.Summary.Kind == vault.EntityKindApp {
+				values = m.details.Resolved
+			}
+			for _, item := range values {
+				keys = append(keys, item.Key)
+			}
+			if len(keys) == 0 {
+				m.status = "No variable names to copy"
+				return m, nil
+			}
+			m.form = newOptionForm(formCopyName, "Copy variable name", "Select a name to copy.", keys)
+			return m, textinput.Blink
 		case "v":
 			m.revealValues = !m.revealValues
 			return m, nil
@@ -511,6 +528,16 @@ func (m *Model) submitForm() error {
 			return fmt.Errorf("unsupported entity kind %q", m.opened.Kind(selected))
 		}
 		status = fmt.Sprintf("Stored %s in %s", values[0], selected)
+	case formCopyName:
+		if selectedOption == "" {
+			return fmt.Errorf("select a variable name")
+		}
+		if err := clipboard.WriteAll(selectedOption); err != nil {
+			return fmt.Errorf("copy variable name: %w", err)
+		}
+		m.form = nil
+		m.status = "Copied variable name"
+		return nil
 	case formUnset:
 		if selectedOption == "" {
 			return fmt.Errorf("key is required")
@@ -1004,6 +1031,7 @@ func (m Model) contextActions() []actionItem {
 		{key: "Y", label: "copy"},
 		{key: "X", label: "remove"},
 		{key: "V", label: toggleLabel(m.revealValues)},
+		{key: "C", label: "copy variable name"},
 		{key: "Ctrl+R", label: "refresh"},
 		{key: "PgUp/PgDn", label: "scroll details"},
 	}
